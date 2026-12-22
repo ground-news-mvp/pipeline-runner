@@ -1,0 +1,135 @@
+# Reference GitHub Actions workflow for the public runner repo (e.g. ground-news-mvp/pipeline-runner)
+# Runs crawler-service + aggregation-service + Facebook/Instagram auto-post on a schedule ($0/month).
+#
+# Required GitHub Repository Secrets:
+#   REPO_READ_PAT              — Fine-grained PAT with Read access to ground-news-mvp/* private repos
+#   DATABASE_URL               — Neon PostgreSQL pooled connection string (?sslmode=require)
+#   QDRANT_URL                 — Qdrant Cloud URL
+#   QDRANT_API_KEY             — Qdrant Cloud API key
+#   R2_ACCOUNT_ID              — Cloudflare R2 Account ID
+#   R2_ACCESS_KEY_ID           — Cloudflare R2 Access Key ID
+#   R2_SECRET_ACCESS_KEY       — Cloudflare R2 Secret Access Key
+#   R2_BUCKET_NAME             — e.g. ground-news-images
+#   R2_PUBLIC_BASE_URL         — Cloudflare R2 public CDN URL
+#   OPENROUTER_API_KEY_1       — Primary OpenRouter key
+#   OPENROUTER_API_KEY_2       — Secondary OpenRouter key
+#   WORKERS_IMAGE_API_URL      — Cloudflare Worker image generation URL
+#   WORKERS_IMAGE_API_KEY      — Cloudflare Worker image API key
+#   FEED_API_BASE_URL          — Public or Cloud Run backend URL (for post_to_facebook.py)
+#   FACEBOOK_PAGE_ACCESS_TOKEN — Long-lived Facebook Page token
+#   FACEBOOK_PAGE_ID           — Facebook Page ID
+#   ENABLE_FACEBOOK_POST       — "true" to enable auto-posting
+#   ENABLE_INSTAGRAM_POST      — "true" / "false"
+#   IMGBB_API_KEY              — Optional (for Instagram cross-post)
+
+name: News Pipeline (Crawl + Aggregate + Social Post)
+
+on:
+  schedule:
+    # Run every 2 hours (12 runs/day)
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      crawler_duration:
+        description: "Crawler duration in seconds"
+        default: "240"
+
+concurrency:
+  group: news-pipeline
+  cancel-in-progress: false
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout private service repos
+        env:
+          PAT: ${{ secrets.REPO_READ_PAT }}
+          BRANCH: serverless-postgres
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${BRANCH}" "https://x-access-token:${PAT}@github.com/ground-news-mvp/crawler-service.git" crawler-service
+          git clone --depth 1 --branch "${BRANCH}" "https://x-access-token:${PAT}@github.com/ground-news-mvp/aggregation-service.git" aggregation-service
+          git clone --depth 1 --branch "${BRANCH}" "https://x-access-token:${PAT}@github.com/ground-news-mvp/backend.git" backend
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system deps for Chrome & Bengali Pillow shaping
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libraqm-dev libharfbuzz-dev libfribidi-dev
+
+      - name: Cache HuggingFace models & pip
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: pipeline-models-v1-${{ hashFiles('aggregation-service/requirements.txt') }}
+          restore-keys: |
+            pipeline-models-v1-
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip -q
+          .venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          .venv/bin/pip install -q -r crawler-service/requirements.txt
+          .venv/bin/pip install -q -r aggregation-service/requirements.txt
+          .venv/bin/pip install -q Pillow psycopg[binary] requests python-dotenv
+
+      - name: Run Crawler (single cycle with R2 state sync)
+        working-directory: crawler-service
+        env:
+          RUN_ONCE: "true"
+          SYNC_STATE_R2: "true"
+          CRAWLER_RUN_DURATION: ${{ github.event.inputs.crawler_duration || '240' }}
+          CHROME_HEADLESS: "true"
+          CHROME_DISABLE_GPU: "true"
+          CHROME_BINARY_PATH: /usr/bin/google-chrome
+          CHROME_LOCK_FILE: /tmp/.chrome.lock
+          DATA_DIR: ${{ github.workspace }}/crawler-service/data
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: ../.venv/bin/python main.py --once
+
+      - name: Run Aggregation + Qdrant Indexing + R2 Hot-Prune + FB/IG Auto-Post
+        working-directory: aggregation-service
+        env:
+          RUN_ONCE: "true"
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CRAWLER_DATA_PATH: ${{ github.workspace }}/crawler-service/data
+          QDRANT_URL: ${{ secrets.QDRANT_URL }}
+          QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
+          QDRANT_COLLECTION_NAME: news_collection
+          QDRANT_RETENTION_DAYS: "365"
+          HOT_ARCHIVE_DAYS: "60"
+          SUMMARIZATION_PROVIDER: openrouter
+          SUMMARIZATION_MODEL: nvidia/nemotron-3.5-super-vl:free
+          OPENROUTER_FALLBACK_MODELS: nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free
+          ALLOW_PAID_FALLBACK: "false"
+          OPENROUTER_API_KEY_1: ${{ secrets.OPENROUTER_API_KEY_1 }}
+          OPENROUTER_API_KEY_2: ${{ secrets.OPENROUTER_API_KEY_2 }}
+          IMAGE_STORAGE_BACKEND: r2
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          WORKERS_IMAGE_API_URL: ${{ secrets.WORKERS_IMAGE_API_URL }}
+          WORKERS_IMAGE_API_KEY: ${{ secrets.WORKERS_IMAGE_API_KEY }}
+          ENABLE_FACEBOOK_POST: ${{ secrets.ENABLE_FACEBOOK_POST }}
+          ENABLE_INSTAGRAM_POST: ${{ secrets.ENABLE_INSTAGRAM_POST }}
+          FACEBOOK_POST_SCRIPT: ${{ github.workspace }}/backend/scripts/post_to_facebook.py
+          FEED_API_BASE_URL: ${{ secrets.FEED_API_BASE_URL }}
+          FACEBOOK_PAGE_ACCESS_TOKEN: ${{ secrets.FACEBOOK_PAGE_ACCESS_TOKEN }}
+          FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+          IMGBB_API_KEY: ${{ secrets.IMGBB_API_KEY }}
+        run: ../.venv/bin/python -m main --once
