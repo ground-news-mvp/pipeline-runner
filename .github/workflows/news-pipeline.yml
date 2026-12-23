@@ -26,13 +26,13 @@ name: News Pipeline (Crawl + Aggregate + Social Post)
 
 on:
   schedule:
-    # Run every 2 hours (12 runs/day)
-    - cron: "0 */2 * * *"
+    # Run every 2 hours at off-peak minute :19 (avoids :00 GitHub Actions cron throttling)
+    - cron: "19 */2 * * *"
   workflow_dispatch:
     inputs:
       crawler_duration:
         description: "Crawler duration in seconds"
-        default: "240"
+        default: "480"
 
 concurrency:
   group: news-pipeline
@@ -88,7 +88,8 @@ jobs:
         env:
           RUN_ONCE: "true"
           SYNC_STATE_R2: "true"
-          CRAWLER_RUN_DURATION: ${{ github.event.inputs.crawler_duration || '240' }}
+          PROXY_FILE: /dev/null
+          CRAWLER_RUN_DURATION: ${{ github.event.inputs.crawler_duration || '480' }}
           CHROME_HEADLESS: "true"
           CHROME_DISABLE_GPU: "true"
           CHROME_BINARY_PATH: /usr/bin/google-chrome
