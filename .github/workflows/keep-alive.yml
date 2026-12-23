@@ -1,0 +1,16 @@
+name: Keep Backend Warm (24/7)
+
+on:
+  schedule:
+    # Ping every 10 minutes so Render Free backend never hits the 15-min sleep timeout
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping backend /health
+        run: |
+          curl -fsS -m 45 "https://backend-4g6m.onrender.com/health" && echo ""
