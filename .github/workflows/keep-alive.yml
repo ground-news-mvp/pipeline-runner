@@ -1,8 +1,8 @@
-name: Keep Backend Warm (24/7)
+name: Keep Backend & Agent Warm (24/7)
 
 on:
   schedule:
-    # Ping every 10 minutes so Render Free backend never hits the 15-min sleep timeout
+    # Ping every 10 minutes so neither Render Free workspace hits the 15-min sleep timeout
     - cron: "*/10 * * * *"
   workflow_dispatch:
 
@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Ping backend /health
+      - name: Ping backend & agent /health
         run: |
           curl -fsS -m 45 "https://backend-4g6m.onrender.com/health" && echo ""
+          curl -fsS -m 45 "https://agent-service-toolkit-vm7x.onrender.com/health" && echo ""
