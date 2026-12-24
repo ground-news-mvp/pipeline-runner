@@ -83,13 +83,30 @@ jobs:
           .venv/bin/pip install -q -r aggregation-service/requirements.txt
           .venv/bin/pip install -q Pillow psycopg[binary] requests python-dotenv
 
+      - name: Configure Webshare proxies from GitHub Secret
+        if: ${{ secrets.WEBSHARE_PROXIES != '' }}
+        env:
+          WEBSHARE_PROXIES: ${{ secrets.WEBSHARE_PROXIES }}
+        run: |
+          printf '%s\n' "$WEBSHARE_PROXIES" > crawler-service/webshare_proxies.txt
+          chmod 600 crawler-service/webshare_proxies.txt
+          echo "Configured $(wc -l < crawler-service/webshare_proxies.txt) Webshare proxies."
+
       - name: Run Crawler (single cycle with R2 state sync)
         working-directory: crawler-service
         env:
           RUN_ONCE: "true"
           SYNC_STATE_R2: "true"
-          PROXY_FILE: /dev/null
           CRAWLER_RUN_DURATION: ${{ github.event.inputs.crawler_duration || '480' }}
+          ENABLE_BANGLANEWS24: "true"
+          ENABLE_MANAB_ZAMIN: "true"
+          ENABLE_PROTHOMALO: "true"
+          ENABLE_DAILY_NAYA_DIGANTA: "true"
+          ENABLE_JAMUNA_TV: "true"
+          ENABLE_BBC_BANGLA: "true"
+          ENABLE_BDNEWS24: "false"
+          ENABLE_AMARDESH: "false"
+          ENABLE_BD_PRATIDIN: "false"
           CHROME_HEADLESS: "true"
           CHROME_DISABLE_GPU: "true"
           CHROME_BINARY_PATH: /usr/bin/google-chrome
