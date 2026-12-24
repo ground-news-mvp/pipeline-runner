@@ -84,13 +84,17 @@ jobs:
           .venv/bin/pip install -q Pillow psycopg[binary] requests python-dotenv
 
       - name: Configure Webshare proxies from GitHub Secret
-        if: ${{ secrets.WEBSHARE_PROXIES != '' }}
         env:
           WEBSHARE_PROXIES: ${{ secrets.WEBSHARE_PROXIES }}
         run: |
-          printf '%s\n' "$WEBSHARE_PROXIES" > crawler-service/webshare_proxies.txt
-          chmod 600 crawler-service/webshare_proxies.txt
-          echo "Configured $(wc -l < crawler-service/webshare_proxies.txt) Webshare proxies."
+          if [ -n "$WEBSHARE_PROXIES" ]; then
+            printf '%s\n' "$WEBSHARE_PROXIES" > crawler-service/webshare_proxies.txt
+            chmod 600 crawler-service/webshare_proxies.txt
+            echo "Configured $(wc -l < crawler-service/webshare_proxies.txt) Webshare proxies."
+          else
+            echo "WEBSHARE_PROXIES secret not set; falling back to direct requests."
+            rm -f crawler-service/webshare_proxies.txt
+          fi
 
       - name: Run Crawler (single cycle with R2 state sync)
         working-directory: crawler-service
