@@ -25,9 +25,7 @@
 name: News Pipeline (Crawl + Aggregate + Social Post)
 
 on:
-  schedule:
-    # Run every 2 hours at off-peak minute :19 (avoids :00 GitHub Actions cron throttling)
-    - cron: "19 */2 * * *"
+  # Triggered every 2 hours via workflow_dispatch by Cloudflare Cron Worker (the-brief-scheduler)
   workflow_dispatch:
     inputs:
       crawler_duration:
